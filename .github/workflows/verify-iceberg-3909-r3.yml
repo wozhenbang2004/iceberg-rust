@@ -1,0 +1,483 @@
+name: "Iceberg SQL #3909 R3 fork verification"
+
+on:
+  push:
+    branches: [verify-iceberg-3909-r3]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  sql:
+    if: github.repository == 'wozhenbang2004/iceberg-rust' && github.event.repository.fork && github.ref == 'refs/heads/verify-iceberg-3909-r3'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      BASE: c2c628d30ed6d841ef8a55b058521fdb59694aa7
+      SQL_SOURCE: crates/catalog/sql/src/catalog.rs
+      BASE_SHA: 63a38b3ef21c10a31a3f30c99b2dd81e37e2055c0f879a1142e357779f525236
+      TEST_PATCH_SHA: ba2d57d25b8f93035afb67d6161e9149c7b458e805233b6e711cd63f6d5c5c16
+      TEST_SOURCE_SHA: 103b9d9944196cba6d51da648ddf2a923235ad1e16f20bfb7336a3e27dc82404
+      PATCH_SHA: 35c9d125cf7540dcf2e21144e01d6ca416fa1e99929688881e48561427b9c9ad
+      SOURCE_SHA: 0555ab77beeb63bb72fea4122aca49356accf5faa4566aaff0092a3b44080fce
+      FIXTURE_SHA: a6d9b28edd8f24db88430c1d0a3c26931e75d60662a74b76ef73e06ae7860b73
+      RUSTUP_TOOLCHAIN: nightly-2026-04-16
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Read pinned upstream and unpack regression patch
+        run: |
+          set -euo pipefail
+          git init --quiet .
+          git fetch --quiet --no-tags --depth 1 https://github.com/apache/iceberg-rust.git "$BASE"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$BASE"
+          printf 'Upstream %s\nRegression patch %s\nR3 patch %s\nR3 source %s\nFixture %s\n' "$BASE" "$TEST_PATCH_SHA" "$PATCH_SHA" "$SOURCE_SHA" "$FIXTURE_SHA"
+          base64 -d > "$RUNNER_TEMP/red.patch" <<'RED'
+          ZGlmZiAtLWdpdCBhL2NyYXRlcy9jYXRhbG9nL3NxbC9zcmMvY2F0YWxvZy5ycyBiL2NyYXRlcy9jYXRhbG9nL3NxbC9zcmMv
+          Y2F0YWxvZy5ycwppbmRleCBjOGIwODgzLi5mMTBjNzZlIDEwMDY0NAotLS0gYS9jcmF0ZXMvY2F0YWxvZy9zcWwvc3JjL2Nh
+          dGFsb2cucnMKKysrIGIvY3JhdGVzL2NhdGFsb2cvc3FsL3NyYy9jYXRhbG9nLnJzCkBAIC0xNDU3LDcgKzE0NTcsNyBAQCBt
+          b2QgdGVzdHMgewogICAgIGFzeW5jIGZuIG5ld19zcWxfY2F0YWxvZygKICAgICAgICAgd2FyZWhvdXNlX2xvY2F0aW9uOiBT
+          dHJpbmcsCiAgICAgICAgIG5hbWU6IE9wdGlvbjxpbXBsIFRvU3RyaW5nPiwKLSAgICApIC0+IGltcGwgQ2F0YWxvZyB7Cisg
+          ICAgKSAtPiBTcWxDYXRhbG9nIHsKICAgICAgICAgbGV0IG5hbWUgPSBpZiBsZXQgU29tZShuYW1lKSA9IG5hbWUgewogICAg
+          ICAgICAgICAgbmFtZS50b19zdHJpbmcoKQogICAgICAgICB9IGVsc2UgewpAQCAtMjE4Niw2ICsyMTg2LDkxIEBAIG1vZCB0
+          ZXN0cyB7CiAgICAgICAgIGFzc2VydCEoY2F0YWxvZy5uYW1lc3BhY2VfZXhpc3RzKCZuYW1lc3BhY2VfaWRlbnQpLmF3YWl0
+          LnVud3JhcCgpKTsKICAgICB9CiAKKyAgICAjW3Rva2lvOjp0ZXN0XQorICAgIGFzeW5jIGZuIHRlc3RfbGlzdGVkX2FuY2Vz
+          dG9yc19leGlzdF93aXRob3V0X25hbWVzcGFjZV9wcm9wZXJ0aWVzKCkgeworICAgICAgICBsZXQgY2F0YWxvZyA9IG5ld19z
+          cWxfY2F0YWxvZyh0ZW1wX3BhdGgoKSwgU29tZSgiaWNlYmVyZyIpKS5hd2FpdDsKKyAgICAgICAgbGV0IGEgPSBOYW1lc3Bh
+          Y2VJZGVudDo6bmV3KCJhIi5pbnRvKCkpOworICAgICAgICBsZXQgYV9iID0gTmFtZXNwYWNlSWRlbnQ6OmZyb21fc3Rycyhb
+          ImEiLCAiYiJdKS51bndyYXAoKTsKKyAgICAgICAgbGV0IGFfYl9jID0gTmFtZXNwYWNlSWRlbnQ6OmZyb21fc3RycyhbImEi
+          LCAiYiIsICJjIl0pLnVud3JhcCgpOworICAgICAgICBjcmVhdGVfbmFtZXNwYWNlKCZjYXRhbG9nLCAmYV9iX2MpLmF3YWl0
+          OworCisgICAgICAgIGFzc2VydF9lcSEoY2F0YWxvZy5saXN0X25hbWVzcGFjZXMoTm9uZSkuYXdhaXQudW53cmFwKCksIHZl
+          YyFbCisgICAgICAgICAgICBhLmNsb25lKCkKKyAgICAgICAgXSk7CisgICAgICAgIGZvciAocGFyZW50LCBjaGlsZCkgaW4g
+          WygmYSwgJmFfYiksICgmYV9iLCAmYV9iX2MpXSB7CisgICAgICAgICAgICBhc3NlcnQhKGNhdGFsb2cubmFtZXNwYWNlX2V4
+          aXN0cyhwYXJlbnQpLmF3YWl0LnVud3JhcCgpKTsKKyAgICAgICAgICAgIGFzc2VydF9lcSEoCisgICAgICAgICAgICAgICAg
+          Y2F0YWxvZy5nZXRfbmFtZXNwYWNlKHBhcmVudCkuYXdhaXQudW53cmFwKCksCisgICAgICAgICAgICAgICAgTmFtZXNwYWNl
+          OjpuZXcocGFyZW50LmNsb25lKCkpCisgICAgICAgICAgICApOworICAgICAgICAgICAgYXNzZXJ0X2VxIShjYXRhbG9nLmxp
+          c3RfbmFtZXNwYWNlcyhTb21lKHBhcmVudCkpLmF3YWl0LnVud3JhcCgpLCB2ZWMhWworICAgICAgICAgICAgICAgIGNoaWxk
+          LmNsb25lKCkKKyAgICAgICAgICAgIF0pOworICAgICAgICB9CisKKyAgICAgICAgYXNzZXJ0X2VxISgKKyAgICAgICAgICAg
+          IGNhdGFsb2cuZHJvcF9uYW1lc3BhY2UoJmFfYikuYXdhaXQudW53cmFwX2VycigpLmtpbmQoKSwKKyAgICAgICAgICAgIEVy
+          cm9yS2luZDo6TmFtZXNwYWNlTm90Rm91bmQKKyAgICAgICAgKTsKKyAgICAgICAgY3JlYXRlX25hbWVzcGFjZSgmY2F0YWxv
+          ZywgJmFfYikuYXdhaXQ7CisgICAgICAgIGFzc2VydF9lcSEoCisgICAgICAgICAgICBjYXRhbG9nLmdldF9uYW1lc3BhY2Uo
+          JmFfYikuYXdhaXQudW53cmFwKCksCisgICAgICAgICAgICBOYW1lc3BhY2U6OndpdGhfcHJvcGVydGllcyhhX2IsIGRlZmF1
+          bHRfcHJvcGVydGllcygpKQorICAgICAgICApOworICAgIH0KKworICAgICNbdG9raW86OnRlc3RdCisgICAgYXN5bmMgZm4g
+          dGVzdF9uYW1lc3BhY2VfYW5jZXN0b3JzX21hdGNoX2xpdGVyYWxfbGV2ZWxzKCkgeworICAgICAgICBsZXQgY2F0YWxvZyA9
+          IG5ld19zcWxfY2F0YWxvZyh0ZW1wX3BhdGgoKSwgU29tZSgiaWNlYmVyZyIpKS5hd2FpdDsKKyAgICAgICAgbGV0IHBhcmVu
+          dCA9ICLDqWQhXyUiOworICAgICAgICBsZXQgY2hpbGQgPSBOYW1lc3BhY2VJZGVudDo6ZnJvbV9zdHJzKFtwYXJlbnQsICJj
+          aGlsZCJdKS51bndyYXAoKTsKKyAgICAgICAgY3JlYXRlX25hbWVzcGFjZSgmY2F0YWxvZywgJmNoaWxkKS5hd2FpdDsKKwor
+          ICAgICAgICBhc3NlcnQhKAorICAgICAgICAgICAgY2F0YWxvZworICAgICAgICAgICAgICAgIC5uYW1lc3BhY2VfZXhpc3Rz
+          KCZjaGlsZC5wYXJlbnQoKS51bndyYXAoKSkKKyAgICAgICAgICAgICAgICAuYXdhaXQKKyAgICAgICAgICAgICAgICAudW53
+          cmFwKCkKKyAgICAgICAgKTsKKyAgICAgICAgZm9yIG5hbWUgaW4gWyLDqWQiLCAiw6lEIV8lIiwgIsOpZCFfXyIsICLDqWQh
+          JSUiLCAiw6lkIV8leCJdIHsKKyAgICAgICAgICAgIGxldCBvdGhlciA9IE5hbWVzcGFjZUlkZW50OjpuZXcobmFtZS5pbnRv
+          KCkpOworICAgICAgICAgICAgYXNzZXJ0ISghY2F0YWxvZy5uYW1lc3BhY2VfZXhpc3RzKCZvdGhlcikuYXdhaXQudW53cmFw
+          KCksICJ7bmFtZX0iKTsKKyAgICAgICAgfQorICAgIH0KKworICAgICNbdG9raW86OnRlc3RdCisgICAgYXN5bmMgZm4gdGVz
+          dF90YWJsZV9vbmx5X2FuY2VzdG9yc19hcmVfc2NvcGVkX3RvX3RoZV9jYXRhbG9nKCkgeworICAgICAgICBsZXQgY2F0YWxv
+          ZyA9IG5ld19zcWxfY2F0YWxvZyh0ZW1wX3BhdGgoKSwgU29tZSgiaWNlYmVyZyIpKS5hd2FpdDsKKyAgICAgICAgY2F0YWxv
+          ZworICAgICAgICAgICAgLmNvbm5lY3Rpb24KKyAgICAgICAgICAgIC5leGVjdXRlKAorICAgICAgICAgICAgICAgICJJTlNF
+          UlQgSU5UTyBpY2ViZXJnX3RhYmxlcyAoY2F0YWxvZ19uYW1lLCB0YWJsZV9uYW1lc3BhY2UsIHRhYmxlX25hbWUpCisgICAg
+          ICAgICAgICAgICAgIFZBTFVFUyAoJ2ljZWJlcmcnLCAnYS5iJywgJ3QnKSwgKCdvdGhlcicsICdjLmQnLCAndCcpIiwKKyAg
+          ICAgICAgICAgICkKKyAgICAgICAgICAgIC5hd2FpdAorICAgICAgICAgICAgLnVud3JhcCgpOworICAgICAgICBjYXRhbG9n
+          CisgICAgICAgICAgICAuY29ubmVjdGlvbgorICAgICAgICAgICAgLmV4ZWN1dGUoCisgICAgICAgICAgICAgICAgIklOU0VS
+          VCBJTlRPIGljZWJlcmdfbmFtZXNwYWNlX3Byb3BlcnRpZXMgKGNhdGFsb2dfbmFtZSwgbmFtZXNwYWNlLCBwcm9wZXJ0eV9r
+          ZXksIHByb3BlcnR5X3ZhbHVlKQorICAgICAgICAgICAgICAgICBWQUxVRVMgKCdvdGhlcicsICdlLmYnLCAnZXhpc3RzJywg
+          J3RydWUnKSIsCisgICAgICAgICAgICApCisgICAgICAgICAgICAuYXdhaXQKKyAgICAgICAgICAgIC51bndyYXAoKTsKKwor
+          ICAgICAgICBsZXQgYSA9IE5hbWVzcGFjZUlkZW50OjpuZXcoImEiLmludG8oKSk7CisgICAgICAgIGxldCBhX2IgPSBOYW1l
+          c3BhY2VJZGVudDo6ZnJvbV9zdHJzKFsiYSIsICJiIl0pLnVud3JhcCgpOworICAgICAgICBhc3NlcnQhKGNhdGFsb2cubmFt
+          ZXNwYWNlX2V4aXN0cygmYV9iKS5hd2FpdC51bndyYXAoKSk7CisgICAgICAgIGFzc2VydCEoY2F0YWxvZy5uYW1lc3BhY2Vf
+          ZXhpc3RzKCZhKS5hd2FpdC51bndyYXAoKSk7CisgICAgICAgIGFzc2VydF9lcSEoY2F0YWxvZy5saXN0X25hbWVzcGFjZXMo
+          U29tZSgmYSkpLmF3YWl0LnVud3JhcCgpLCB2ZWMhW2FfYl0pOworICAgICAgICBhc3NlcnQhKGNhdGFsb2cubGlzdF90YWJs
+          ZXMoJmEpLmF3YWl0LnVud3JhcCgpLmlzX2VtcHR5KCkpOworICAgICAgICBhc3NlcnRfZXEhKGNhdGFsb2cuZ2V0X25hbWVz
+          cGFjZSgmYSkuYXdhaXQudW53cmFwKCksIE5hbWVzcGFjZTo6bmV3KGEpKTsKKyAgICAgICAgZm9yIG5hbWUgaW4gWyJjIiwg
+          ImUiXSB7CisgICAgICAgICAgICBsZXQgb3RoZXIgPSBOYW1lc3BhY2VJZGVudDo6bmV3KG5hbWUuaW50bygpKTsKKyAgICAg
+          ICAgICAgIGFzc2VydCEoIWNhdGFsb2cubmFtZXNwYWNlX2V4aXN0cygmb3RoZXIpLmF3YWl0LnVud3JhcCgpLCAie25hbWV9
+          Iik7CisgICAgICAgIH0KKyAgICB9CisKICAgICAjW3Rva2lvOjp0ZXN0XQogICAgIGFzeW5jIGZuIHRlc3RfY3JlYXRlX25h
+          bWVzcGFjZV93aXRoX3Byb3BlcnRpZXMoKSB7CiAgICAgICAgIGxldCB3YXJlaG91c2VfbG9jID0gdGVtcF9wYXRoKCk7CkBA
+          IC0yNDEzLDE0ICsyNDk4LDE5IEBAIG1vZCB0ZXN0cyB7CiAKICAgICAgICAgY2F0YWxvZy5kcm9wX25hbWVzcGFjZSgmbmFt
+          ZXNwYWNlX2lkZW50X2EpLmF3YWl0LnVud3JhcCgpOwogCi0gICAgICAgIGFzc2VydCEoIWNhdGFsb2cubmFtZXNwYWNlX2V4
+          aXN0cygmbmFtZXNwYWNlX2lkZW50X2EpLmF3YWl0LnVud3JhcCgpKTsKLQorICAgICAgICBhc3NlcnRfZXEhKAorICAgICAg
+          ICAgICAgY2F0YWxvZy5nZXRfbmFtZXNwYWNlKCZuYW1lc3BhY2VfaWRlbnRfYSkuYXdhaXQudW53cmFwKCksCisgICAgICAg
+          ICAgICBOYW1lc3BhY2U6Om5ldyhuYW1lc3BhY2VfaWRlbnRfYS5jbG9uZSgpKQorICAgICAgICApOwogICAgICAgICBhc3Nl
+          cnQhKAogICAgICAgICAgICAgY2F0YWxvZwogICAgICAgICAgICAgICAgIC5uYW1lc3BhY2VfZXhpc3RzKCZuYW1lc3BhY2Vf
+          aWRlbnRfYV9iKQogICAgICAgICAgICAgICAgIC5hd2FpdAogICAgICAgICAgICAgICAgIC51bndyYXAoKQogICAgICAgICAp
+          OworCisgICAgICAgIGNhdGFsb2cuZHJvcF9uYW1lc3BhY2UoJm5hbWVzcGFjZV9pZGVudF9hX2IpLmF3YWl0LnVud3JhcCgp
+          OworICAgICAgICBhc3NlcnQhKCFjYXRhbG9nLm5hbWVzcGFjZV9leGlzdHMoJm5hbWVzcGFjZV9pZGVudF9hKS5hd2FpdC51
+          bndyYXAoKSk7CiAgICAgfQogCiAgICAgI1t0b2tpbzo6dGVzdF0K
+          RED
+
+      - name: Unpack R3 and verify both frozen patches
+        run: |
+          set -euo pipefail
+          base64 -d > "$RUNNER_TEMP/r3.patch" <<'GREEN'
+          ZGlmZiAtLWdpdCBhL2NyYXRlcy9jYXRhbG9nL3NxbC9zcmMvY2F0YWxvZy5ycyBiL2NyYXRlcy9jYXRhbG9nL3NxbC9zcmMv
+          Y2F0YWxvZy5ycwppbmRleCBjOGIwODgzLi5lYWY0MjVhIDEwMDY0NAotLS0gYS9jcmF0ZXMvY2F0YWxvZy9zcWwvc3JjL2Nh
+          dGFsb2cucnMKKysrIGIvY3JhdGVzL2NhdGFsb2cvc3FsL3NyYy9jYXRhbG9nLnJzCkBAIC01NzIsNiArNTcyLDI1IEBAIGlt
+          cGwgU3FsQ2F0YWxvZyB7CiAgICAgICAgIH0KICAgICB9CiAKKyAgICAvLyBNdXRhdGlvbnMgcmVxdWlyZSBhIHJvdyBmb3Ig
+          dGhpcyBuYW1lc3BhY2UsIG5vdCBqdXN0IG9uZSBvZiBpdHMgZGVzY2VuZGFudHMuCisgICAgYXN5bmMgZm4gaGFzX25hbWVz
+          cGFjZV9yb3coJnNlbGYsIG5hbWVzcGFjZTogJk5hbWVzcGFjZUlkZW50KSAtPiBSZXN1bHQ8Ym9vbD4geworICAgICAgICBs
+          ZXQgbmFtZSA9IG5hbWVzcGFjZS5qb2luKCIuIik7CisgICAgICAgIGxldCByb3dzID0gc2VsZgorICAgICAgICAgICAgLmZl
+          dGNoX3Jvd3MoCisgICAgICAgICAgICAgICAgJmZvcm1hdCEoCisgICAgICAgICAgICAgICAgICAgICJTRUxFQ1QgMSBGUk9N
+          IHtDQVRBTE9HX1RBQkxFX05BTUV9CisgICAgICAgICAgICAgICAgICAgICBXSEVSRSB7Q0FUQUxPR19GSUVMRF9DQVRBTE9H
+          X05BTUV9ID0gPyBBTkQge0NBVEFMT0dfRklFTERfVEFCTEVfTkFNRVNQQUNFfSA9ID8KKyAgICAgICAgICAgICAgICAgICAg
+          IFVOSU9OIEFMTAorICAgICAgICAgICAgICAgICAgICAgU0VMRUNUIDEgRlJPTSB7TkFNRVNQQUNFX1RBQkxFX05BTUV9Cisg
+          ICAgICAgICAgICAgICAgICAgICBXSEVSRSB7Q0FUQUxPR19GSUVMRF9DQVRBTE9HX05BTUV9ID0gPyBBTkQge05BTUVTUEFD
+          RV9GSUVMRF9OQU1FfSA9ID8KKyAgICAgICAgICAgICAgICAgICAgIExJTUlUIDEiCisgICAgICAgICAgICAgICAgKSwKKyAg
+          ICAgICAgICAgICAgICB2ZWMhW1NvbWUoJnNlbGYubmFtZSksIFNvbWUoJm5hbWUpLCBTb21lKCZzZWxmLm5hbWUpLCBTb21l
+          KCZuYW1lKV0sCisgICAgICAgICAgICApCisgICAgICAgICAgICAuYXdhaXQ/OworICAgICAgICBPayghcm93cy5pc19lbXB0
+          eSgpKQorICAgIH0KKwogICAgIC8vLyBSZW1vdmUgdGhlIGVudHJ5IG9ubHkgaWYgaXQgc3RpbGwgcG9pbnRzIHRvIHRoZSBt
+          ZXRhZGF0YSB3ZSByZWFkLgogICAgIGFzeW5jIGZuIHJlbW92ZV90YWJsZV9hdF9sb2NhdGlvbigKICAgICAgICAgJnNlbGYs
+          CkBAIC02NzksNyArNjk4LDcgQEAgaW1wbCBDYXRhbG9nIGZvciBTcWxDYXRhbG9nIHsKICAgICAgICAgbmFtZXNwYWNlOiAm
+          TmFtZXNwYWNlSWRlbnQsCiAgICAgICAgIHByb3BlcnRpZXM6IEhhc2hNYXA8U3RyaW5nLCBTdHJpbmc+LAogICAgICkgLT4g
+          UmVzdWx0PE5hbWVzcGFjZT4gewotICAgICAgICBsZXQgZXhpc3RzID0gc2VsZi5uYW1lc3BhY2VfZXhpc3RzKG5hbWVzcGFj
+          ZSkuYXdhaXQ/OworICAgICAgICBsZXQgZXhpc3RzID0gc2VsZi5oYXNfbmFtZXNwYWNlX3JvdyhuYW1lc3BhY2UpLmF3YWl0
+          PzsKIAogICAgICAgICBpZiBleGlzdHMgewogICAgICAgICAgICAgcmV0dXJuIEVycihFcnJvcjo6bmV3KApAQCAtNzcxLDQw
+          ICs3OTAsNTAgQEAgaW1wbCBDYXRhbG9nIGZvciBTcWxDYXRhbG9nIHsKICAgICB9CiAKICAgICBhc3luYyBmbiBuYW1lc3Bh
+          Y2VfZXhpc3RzKCZzZWxmLCBuYW1lc3BhY2U6ICZOYW1lc3BhY2VJZGVudCkgLT4gUmVzdWx0PGJvb2w+IHsKLSAgICAgICAg
+          bGV0IG5hbWVzcGFjZV9zdHIgPSBuYW1lc3BhY2Uuam9pbigiLiIpOworICAgICAgICBpZiBzZWxmLmhhc19uYW1lc3BhY2Vf
+          cm93KG5hbWVzcGFjZSkuYXdhaXQ/IHsKKyAgICAgICAgICAgIHJldHVybiBPayh0cnVlKTsKKyAgICAgICAgfQogCi0gICAg
+          ICAgIGxldCB0YWJsZV9uYW1lc3BhY2VzID0gc2VsZgorICAgICAgICAvLyBMSUtFIGZvbGRzIEFTQ0lJIGNhc2Ugb24gU1FM
+          aXRlIGFuZCB0cmVhdHMgJSBhbmQgXyBhcyB3aWxkY2FyZHMuCisgICAgICAgIGxldCBwcmVmaXggPSBmb3JtYXQhKCJ7fS4i
+          LCBuYW1lc3BhY2Uuam9pbigiLiIpKTsKKyAgICAgICAgbGV0IHByZWZpeF9sZW4gPSBwcmVmaXguY2hhcnMoKS5jb3VudCgp
+          OworICAgICAgICBsZXQgbXlzcWwgPSBtYXRjaGVzISgKKyAgICAgICAgICAgIHNlbGYuY29ubmVjdGlvbi5jb25uZWN0X29w
+          dGlvbnMoKS5kYXRhYmFzZV91cmwuc2NoZW1lKCksCisgICAgICAgICAgICAibXlzcWwiIHwgIm1hcmlhZGIiCisgICAgICAg
+          ICk7CisgICAgICAgIGxldCBtYXRjaGVzX3ByZWZpeCA9IHxjb2x1bW46ICZzdHJ8IHsKKyAgICAgICAgICAgIGxldCBwYXJ0
+          ID0gZm9ybWF0ISgiU1VCU1RSKHtjb2x1bW59LCAxLCB7cHJlZml4X2xlbn0pIik7CisgICAgICAgICAgICBpZiBteXNxbCB7
+          CisgICAgICAgICAgICAgICAgLy8gQmluYXJ5IGNvbXBhcmlzb24gYXZvaWRzIGNhc2UgZm9sZGluZywgYnV0IHRoZSBjb2x1
+          bW4gYW5kIHBhcmFtZXRlcgorICAgICAgICAgICAgICAgIC8vIG1heSBoYXZlIGRpZmZlcmVudCBlbmNvZGluZ3MgKGUuZy4g
+          bGF0aW4xIGFuZCBVVEYtOCkuCisgICAgICAgICAgICAgICAgZm9ybWF0ISgiQ09OVkVSVCh7cGFydH0gVVNJTkcgdXRmOG1i
+          NCkgPSBDQVNUKENPTlZFUlQoPyBVU0lORyB1dGY4bWI0KSBBUyBCSU5BUlkpIikKKyAgICAgICAgICAgIH0gZWxzZSB7Cisg
+          ICAgICAgICAgICAgICAgZm9ybWF0ISgie3BhcnR9ID0gPyIpCisgICAgICAgICAgICB9CisgICAgICAgIH07CisgICAgICAg
+          IGxldCByb3dzID0gc2VsZgogICAgICAgICAgICAgLmZldGNoX3Jvd3MoCiAgICAgICAgICAgICAgICAgJmZvcm1hdCEoCiAg
+          ICAgICAgICAgICAgICAgICAgICJTRUxFQ1QgMSBGUk9NIHtDQVRBTE9HX1RBQkxFX05BTUV9CiAgICAgICAgICAgICAgICAg
+          ICAgICBXSEVSRSB7Q0FUQUxPR19GSUVMRF9DQVRBTE9HX05BTUV9ID0gPwotICAgICAgICAgICAgICAgICAgICAgIEFORCB7
+          Q0FUQUxPR19GSUVMRF9UQUJMRV9OQU1FU1BBQ0V9ID0gPwotICAgICAgICAgICAgICAgICAgICAgTElNSVQgMSIKKyAgICAg
+          ICAgICAgICAgICAgICAgICAgQU5EIHt9CisgICAgICAgICAgICAgICAgICAgICBVTklPTiBBTEwKKyAgICAgICAgICAgICAg
+          ICAgICAgIFNFTEVDVCAxIEZST00ge05BTUVTUEFDRV9UQUJMRV9OQU1FfQorICAgICAgICAgICAgICAgICAgICAgV0hFUkUg
+          e0NBVEFMT0dfRklFTERfQ0FUQUxPR19OQU1FfSA9ID8KKyAgICAgICAgICAgICAgICAgICAgICAgQU5EIHt9CisgICAgICAg
+          ICAgICAgICAgICAgICBMSU1JVCAxIiwKKyAgICAgICAgICAgICAgICAgICAgbWF0Y2hlc19wcmVmaXgoQ0FUQUxPR19GSUVM
+          RF9UQUJMRV9OQU1FU1BBQ0UpLAorICAgICAgICAgICAgICAgICAgICBtYXRjaGVzX3ByZWZpeChOQU1FU1BBQ0VfRklFTERf
+          TkFNRSksCiAgICAgICAgICAgICAgICAgKSwKLSAgICAgICAgICAgICAgICB2ZWMhW1NvbWUoJnNlbGYubmFtZSksIFNvbWUo
+          Jm5hbWVzcGFjZV9zdHIpXSwKKyAgICAgICAgICAgICAgICB2ZWMhWworICAgICAgICAgICAgICAgICAgICBTb21lKCZzZWxm
+          Lm5hbWUpLAorICAgICAgICAgICAgICAgICAgICBTb21lKCZwcmVmaXgpLAorICAgICAgICAgICAgICAgICAgICBTb21lKCZz
+          ZWxmLm5hbWUpLAorICAgICAgICAgICAgICAgICAgICBTb21lKCZwcmVmaXgpLAorICAgICAgICAgICAgICAgIF0sCiAgICAg
+          ICAgICAgICApCiAgICAgICAgICAgICAuYXdhaXQ/OwotCi0gICAgICAgIGlmICF0YWJsZV9uYW1lc3BhY2VzLmlzX2VtcHR5
+          KCkgewotICAgICAgICAgICAgT2sodHJ1ZSkKLSAgICAgICAgfSBlbHNlIHsKLSAgICAgICAgICAgIGxldCBuYW1lc3BhY2Vz
+          ID0gc2VsZgotICAgICAgICAgICAgICAgIC5mZXRjaF9yb3dzKAotICAgICAgICAgICAgICAgICAgICAmZm9ybWF0ISgKLSAg
+          ICAgICAgICAgICAgICAgICAgICAgICJTRUxFQ1QgMSBGUk9NIHtOQU1FU1BBQ0VfVEFCTEVfTkFNRX0KLSAgICAgICAgICAg
+          ICAgICAgICAgICAgICBXSEVSRSB7Q0FUQUxPR19GSUVMRF9DQVRBTE9HX05BTUV9ID0gPwotICAgICAgICAgICAgICAgICAg
+          ICAgICAgICBBTkQge05BTUVTUEFDRV9GSUVMRF9OQU1FfSA9ID8KLSAgICAgICAgICAgICAgICAgICAgICAgICBMSU1JVCAx
+          IgotICAgICAgICAgICAgICAgICAgICApLAotICAgICAgICAgICAgICAgICAgICB2ZWMhW1NvbWUoJnNlbGYubmFtZSksIFNv
+          bWUoJm5hbWVzcGFjZV9zdHIpXSwKLSAgICAgICAgICAgICAgICApCi0gICAgICAgICAgICAgICAgLmF3YWl0PzsKLSAgICAg
+          ICAgICAgIGlmICFuYW1lc3BhY2VzLmlzX2VtcHR5KCkgewotICAgICAgICAgICAgICAgIE9rKHRydWUpCi0gICAgICAgICAg
+          ICB9IGVsc2UgewotICAgICAgICAgICAgICAgIE9rKGZhbHNlKQotICAgICAgICAgICAgfQotICAgICAgICB9CisgICAgICAg
+          IE9rKCFyb3dzLmlzX2VtcHR5KCkpCiAgICAgfQogCiAgICAgYXN5bmMgZm4gdXBkYXRlX25hbWVzcGFjZSgKQEAgLTgxMiw3
+          ICs4NDEsNyBAQCBpbXBsIENhdGFsb2cgZm9yIFNxbENhdGFsb2cgewogICAgICAgICBuYW1lc3BhY2U6ICZOYW1lc3BhY2VJ
+          ZGVudCwKICAgICAgICAgcHJvcGVydGllczogSGFzaE1hcDxTdHJpbmcsIFN0cmluZz4sCiAgICAgKSAtPiBSZXN1bHQ8KCk+
+          IHsKLSAgICAgICAgbGV0IGV4aXN0cyA9IHNlbGYubmFtZXNwYWNlX2V4aXN0cyhuYW1lc3BhY2UpLmF3YWl0PzsKKyAgICAg
+          ICAgbGV0IGV4aXN0cyA9IHNlbGYuaGFzX25hbWVzcGFjZV9yb3cobmFtZXNwYWNlKS5hd2FpdD87CiAgICAgICAgIGlmIGV4
+          aXN0cyB7CiAgICAgICAgICAgICBsZXQgZXhpc3RpbmdfcHJvcGVydGllcyA9IHNlbGYuZ2V0X25hbWVzcGFjZShuYW1lc3Bh
+          Y2UpLmF3YWl0Py5wcm9wZXJ0aWVzKCkuY2xvbmUoKTsKICAgICAgICAgICAgIGxldCBuYW1lc3BhY2Vfc3RyID0gbmFtZXNw
+          YWNlLmpvaW4oIi4iKTsKQEAgLTg4MCw3ICs5MDksNyBAQCBpbXBsIENhdGFsb2cgZm9yIFNxbENhdGFsb2cgewogICAgIH0K
+          IAogICAgIGFzeW5jIGZuIGRyb3BfbmFtZXNwYWNlKCZzZWxmLCBuYW1lc3BhY2U6ICZOYW1lc3BhY2VJZGVudCkgLT4gUmVz
+          dWx0PCgpPiB7Ci0gICAgICAgIGxldCBleGlzdHMgPSBzZWxmLm5hbWVzcGFjZV9leGlzdHMobmFtZXNwYWNlKS5hd2FpdD87
+          CisgICAgICAgIGxldCBleGlzdHMgPSBzZWxmLmhhc19uYW1lc3BhY2Vfcm93KG5hbWVzcGFjZSkuYXdhaXQ/OwogICAgICAg
+          ICBpZiBleGlzdHMgewogICAgICAgICAgICAgLy8gaWYgdGhlcmUgYXJlIHRhYmxlcyBpbiB0aGUgbmFtZXNwYWNlLCBkb24n
+          dCBhbGxvdyBkcm9wLgogICAgICAgICAgICAgbGV0IHRhYmxlcyA9IHNlbGYubGlzdF90YWJsZXMobmFtZXNwYWNlKS5hd2Fp
+          dD87CkBAIC0xMDY4LDcgKzEwOTcsNyBAQCBpbXBsIENhdGFsb2cgZm9yIFNxbENhdGFsb2cgewogICAgICAgICAgICAgKSk7
+          CiAgICAgICAgIH0KIAotICAgICAgICBpZiAhc2VsZi5uYW1lc3BhY2VfZXhpc3RzKG5hbWVzcGFjZSkuYXdhaXQ/IHsKKyAg
+          ICAgICAgaWYgIXNlbGYuaGFzX25hbWVzcGFjZV9yb3cobmFtZXNwYWNlKS5hd2FpdD8gewogICAgICAgICAgICAgcmV0dXJu
+          IG5vX3N1Y2hfbmFtZXNwYWNlX2VycihuYW1lc3BhY2UpOwogICAgICAgICB9CiAKQEAgLTExNDEsNyArMTE3MCw3IEBAIGlt
+          cGwgQ2F0YWxvZyBmb3IgU3FsQ2F0YWxvZyB7CiAgICAgICAgICAgICByZXR1cm4gbm9fc3VjaF90YWJsZV9lcnIoc3JjKTsK
+          ICAgICAgICAgfQogCi0gICAgICAgIGlmICFzZWxmLm5hbWVzcGFjZV9leGlzdHMoZGVzdC5uYW1lc3BhY2UoKSkuYXdhaXQ/
+          IHsKKyAgICAgICAgaWYgIXNlbGYuaGFzX25hbWVzcGFjZV9yb3coZGVzdC5uYW1lc3BhY2UoKSkuYXdhaXQ/IHsKICAgICAg
+          ICAgICAgIHJldHVybiBub19zdWNoX25hbWVzcGFjZV9lcnIoZGVzdC5uYW1lc3BhY2UoKSk7CiAgICAgICAgIH0KIApAQCAt
+          MTQ1Nyw3ICsxNDg2LDcgQEAgbW9kIHRlc3RzIHsKICAgICBhc3luYyBmbiBuZXdfc3FsX2NhdGFsb2coCiAgICAgICAgIHdh
+          cmVob3VzZV9sb2NhdGlvbjogU3RyaW5nLAogICAgICAgICBuYW1lOiBPcHRpb248aW1wbCBUb1N0cmluZz4sCi0gICAgKSAt
+          PiBpbXBsIENhdGFsb2cgeworICAgICkgLT4gU3FsQ2F0YWxvZyB7CiAgICAgICAgIGxldCBuYW1lID0gaWYgbGV0IFNvbWUo
+          bmFtZSkgPSBuYW1lIHsKICAgICAgICAgICAgIG5hbWUudG9fc3RyaW5nKCkKICAgICAgICAgfSBlbHNlIHsKQEAgLTIxODYs
+          NiArMjIxNSw5MSBAQCBtb2QgdGVzdHMgewogICAgICAgICBhc3NlcnQhKGNhdGFsb2cubmFtZXNwYWNlX2V4aXN0cygmbmFt
+          ZXNwYWNlX2lkZW50KS5hd2FpdC51bndyYXAoKSk7CiAgICAgfQogCisgICAgI1t0b2tpbzo6dGVzdF0KKyAgICBhc3luYyBm
+          biB0ZXN0X2xpc3RlZF9hbmNlc3RvcnNfZXhpc3Rfd2l0aG91dF9uYW1lc3BhY2VfcHJvcGVydGllcygpIHsKKyAgICAgICAg
+          bGV0IGNhdGFsb2cgPSBuZXdfc3FsX2NhdGFsb2codGVtcF9wYXRoKCksIFNvbWUoImljZWJlcmciKSkuYXdhaXQ7CisgICAg
+          ICAgIGxldCBhID0gTmFtZXNwYWNlSWRlbnQ6Om5ldygiYSIuaW50bygpKTsKKyAgICAgICAgbGV0IGFfYiA9IE5hbWVzcGFj
+          ZUlkZW50Ojpmcm9tX3N0cnMoWyJhIiwgImIiXSkudW53cmFwKCk7CisgICAgICAgIGxldCBhX2JfYyA9IE5hbWVzcGFjZUlk
+          ZW50Ojpmcm9tX3N0cnMoWyJhIiwgImIiLCAiYyJdKS51bndyYXAoKTsKKyAgICAgICAgY3JlYXRlX25hbWVzcGFjZSgmY2F0
+          YWxvZywgJmFfYl9jKS5hd2FpdDsKKworICAgICAgICBhc3NlcnRfZXEhKGNhdGFsb2cubGlzdF9uYW1lc3BhY2VzKE5vbmUp
+          LmF3YWl0LnVud3JhcCgpLCB2ZWMhWworICAgICAgICAgICAgYS5jbG9uZSgpCisgICAgICAgIF0pOworICAgICAgICBmb3Ig
+          KHBhcmVudCwgY2hpbGQpIGluIFsoJmEsICZhX2IpLCAoJmFfYiwgJmFfYl9jKV0geworICAgICAgICAgICAgYXNzZXJ0IShj
+          YXRhbG9nLm5hbWVzcGFjZV9leGlzdHMocGFyZW50KS5hd2FpdC51bndyYXAoKSk7CisgICAgICAgICAgICBhc3NlcnRfZXEh
+          KAorICAgICAgICAgICAgICAgIGNhdGFsb2cuZ2V0X25hbWVzcGFjZShwYXJlbnQpLmF3YWl0LnVud3JhcCgpLAorICAgICAg
+          ICAgICAgICAgIE5hbWVzcGFjZTo6bmV3KHBhcmVudC5jbG9uZSgpKQorICAgICAgICAgICAgKTsKKyAgICAgICAgICAgIGFz
+          c2VydF9lcSEoY2F0YWxvZy5saXN0X25hbWVzcGFjZXMoU29tZShwYXJlbnQpKS5hd2FpdC51bndyYXAoKSwgdmVjIVsKKyAg
+          ICAgICAgICAgICAgICBjaGlsZC5jbG9uZSgpCisgICAgICAgICAgICBdKTsKKyAgICAgICAgfQorCisgICAgICAgIGFzc2Vy
+          dF9lcSEoCisgICAgICAgICAgICBjYXRhbG9nLmRyb3BfbmFtZXNwYWNlKCZhX2IpLmF3YWl0LnVud3JhcF9lcnIoKS5raW5k
+          KCksCisgICAgICAgICAgICBFcnJvcktpbmQ6Ok5hbWVzcGFjZU5vdEZvdW5kCisgICAgICAgICk7CisgICAgICAgIGNyZWF0
+          ZV9uYW1lc3BhY2UoJmNhdGFsb2csICZhX2IpLmF3YWl0OworICAgICAgICBhc3NlcnRfZXEhKAorICAgICAgICAgICAgY2F0
+          YWxvZy5nZXRfbmFtZXNwYWNlKCZhX2IpLmF3YWl0LnVud3JhcCgpLAorICAgICAgICAgICAgTmFtZXNwYWNlOjp3aXRoX3By
+          b3BlcnRpZXMoYV9iLCBkZWZhdWx0X3Byb3BlcnRpZXMoKSkKKyAgICAgICAgKTsKKyAgICB9CisKKyAgICAjW3Rva2lvOjp0
+          ZXN0XQorICAgIGFzeW5jIGZuIHRlc3RfbmFtZXNwYWNlX2FuY2VzdG9yc19tYXRjaF9saXRlcmFsX2xldmVscygpIHsKKyAg
+          ICAgICAgbGV0IGNhdGFsb2cgPSBuZXdfc3FsX2NhdGFsb2codGVtcF9wYXRoKCksIFNvbWUoImljZWJlcmciKSkuYXdhaXQ7
+          CisgICAgICAgIGxldCBwYXJlbnQgPSAiw6lkIV8lIjsKKyAgICAgICAgbGV0IGNoaWxkID0gTmFtZXNwYWNlSWRlbnQ6OmZy
+          b21fc3RycyhbcGFyZW50LCAiY2hpbGQiXSkudW53cmFwKCk7CisgICAgICAgIGNyZWF0ZV9uYW1lc3BhY2UoJmNhdGFsb2cs
+          ICZjaGlsZCkuYXdhaXQ7CisKKyAgICAgICAgYXNzZXJ0ISgKKyAgICAgICAgICAgIGNhdGFsb2cKKyAgICAgICAgICAgICAg
+          ICAubmFtZXNwYWNlX2V4aXN0cygmY2hpbGQucGFyZW50KCkudW53cmFwKCkpCisgICAgICAgICAgICAgICAgLmF3YWl0Cisg
+          ICAgICAgICAgICAgICAgLnVud3JhcCgpCisgICAgICAgICk7CisgICAgICAgIGZvciBuYW1lIGluIFsiw6lkIiwgIsOpRCFf
+          JSIsICLDqWQhX18iLCAiw6lkISUlIiwgIsOpZCFfJXgiXSB7CisgICAgICAgICAgICBsZXQgb3RoZXIgPSBOYW1lc3BhY2VJ
+          ZGVudDo6bmV3KG5hbWUuaW50bygpKTsKKyAgICAgICAgICAgIGFzc2VydCEoIWNhdGFsb2cubmFtZXNwYWNlX2V4aXN0cygm
+          b3RoZXIpLmF3YWl0LnVud3JhcCgpLCAie25hbWV9Iik7CisgICAgICAgIH0KKyAgICB9CisKKyAgICAjW3Rva2lvOjp0ZXN0
+          XQorICAgIGFzeW5jIGZuIHRlc3RfdGFibGVfb25seV9hbmNlc3RvcnNfYXJlX3Njb3BlZF90b190aGVfY2F0YWxvZygpIHsK
+          KyAgICAgICAgbGV0IGNhdGFsb2cgPSBuZXdfc3FsX2NhdGFsb2codGVtcF9wYXRoKCksIFNvbWUoImljZWJlcmciKSkuYXdh
+          aXQ7CisgICAgICAgIGNhdGFsb2cKKyAgICAgICAgICAgIC5jb25uZWN0aW9uCisgICAgICAgICAgICAuZXhlY3V0ZSgKKyAg
+          ICAgICAgICAgICAgICAiSU5TRVJUIElOVE8gaWNlYmVyZ190YWJsZXMgKGNhdGFsb2dfbmFtZSwgdGFibGVfbmFtZXNwYWNl
+          LCB0YWJsZV9uYW1lKQorICAgICAgICAgICAgICAgICBWQUxVRVMgKCdpY2ViZXJnJywgJ2EuYicsICd0JyksICgnb3RoZXIn
+          LCAnYy5kJywgJ3QnKSIsCisgICAgICAgICAgICApCisgICAgICAgICAgICAuYXdhaXQKKyAgICAgICAgICAgIC51bndyYXAo
+          KTsKKyAgICAgICAgY2F0YWxvZworICAgICAgICAgICAgLmNvbm5lY3Rpb24KKyAgICAgICAgICAgIC5leGVjdXRlKAorICAg
+          ICAgICAgICAgICAgICJJTlNFUlQgSU5UTyBpY2ViZXJnX25hbWVzcGFjZV9wcm9wZXJ0aWVzIChjYXRhbG9nX25hbWUsIG5h
+          bWVzcGFjZSwgcHJvcGVydHlfa2V5LCBwcm9wZXJ0eV92YWx1ZSkKKyAgICAgICAgICAgICAgICAgVkFMVUVTICgnb3RoZXIn
+          LCAnZS5mJywgJ2V4aXN0cycsICd0cnVlJykiLAorICAgICAgICAgICAgKQorICAgICAgICAgICAgLmF3YWl0CisgICAgICAg
+          ICAgICAudW53cmFwKCk7CisKKyAgICAgICAgbGV0IGEgPSBOYW1lc3BhY2VJZGVudDo6bmV3KCJhIi5pbnRvKCkpOworICAg
+          ICAgICBsZXQgYV9iID0gTmFtZXNwYWNlSWRlbnQ6OmZyb21fc3RycyhbImEiLCAiYiJdKS51bndyYXAoKTsKKyAgICAgICAg
+          YXNzZXJ0IShjYXRhbG9nLm5hbWVzcGFjZV9leGlzdHMoJmFfYikuYXdhaXQudW53cmFwKCkpOworICAgICAgICBhc3NlcnQh
+          KGNhdGFsb2cubmFtZXNwYWNlX2V4aXN0cygmYSkuYXdhaXQudW53cmFwKCkpOworICAgICAgICBhc3NlcnRfZXEhKGNhdGFs
+          b2cubGlzdF9uYW1lc3BhY2VzKFNvbWUoJmEpKS5hd2FpdC51bndyYXAoKSwgdmVjIVthX2JdKTsKKyAgICAgICAgYXNzZXJ0
+          IShjYXRhbG9nLmxpc3RfdGFibGVzKCZhKS5hd2FpdC51bndyYXAoKS5pc19lbXB0eSgpKTsKKyAgICAgICAgYXNzZXJ0X2Vx
+          IShjYXRhbG9nLmdldF9uYW1lc3BhY2UoJmEpLmF3YWl0LnVud3JhcCgpLCBOYW1lc3BhY2U6Om5ldyhhKSk7CisgICAgICAg
+          IGZvciBuYW1lIGluIFsiYyIsICJlIl0geworICAgICAgICAgICAgbGV0IG90aGVyID0gTmFtZXNwYWNlSWRlbnQ6Om5ldyhu
+          YW1lLmludG8oKSk7CisgICAgICAgICAgICBhc3NlcnQhKCFjYXRhbG9nLm5hbWVzcGFjZV9leGlzdHMoJm90aGVyKS5hd2Fp
+          dC51bndyYXAoKSwgIntuYW1lfSIpOworICAgICAgICB9CisgICAgfQorCiAgICAgI1t0b2tpbzo6dGVzdF0KICAgICBhc3lu
+          YyBmbiB0ZXN0X2NyZWF0ZV9uYW1lc3BhY2Vfd2l0aF9wcm9wZXJ0aWVzKCkgewogICAgICAgICBsZXQgd2FyZWhvdXNlX2xv
+          YyA9IHRlbXBfcGF0aCgpOwpAQCAtMjQxMywxNCArMjUyNywxOSBAQCBtb2QgdGVzdHMgewogCiAgICAgICAgIGNhdGFsb2cu
+          ZHJvcF9uYW1lc3BhY2UoJm5hbWVzcGFjZV9pZGVudF9hKS5hd2FpdC51bndyYXAoKTsKIAotICAgICAgICBhc3NlcnQhKCFj
+          YXRhbG9nLm5hbWVzcGFjZV9leGlzdHMoJm5hbWVzcGFjZV9pZGVudF9hKS5hd2FpdC51bndyYXAoKSk7Ci0KKyAgICAgICAg
+          YXNzZXJ0X2VxISgKKyAgICAgICAgICAgIGNhdGFsb2cuZ2V0X25hbWVzcGFjZSgmbmFtZXNwYWNlX2lkZW50X2EpLmF3YWl0
+          LnVud3JhcCgpLAorICAgICAgICAgICAgTmFtZXNwYWNlOjpuZXcobmFtZXNwYWNlX2lkZW50X2EuY2xvbmUoKSkKKyAgICAg
+          ICAgKTsKICAgICAgICAgYXNzZXJ0ISgKICAgICAgICAgICAgIGNhdGFsb2cKICAgICAgICAgICAgICAgICAubmFtZXNwYWNl
+          X2V4aXN0cygmbmFtZXNwYWNlX2lkZW50X2FfYikKICAgICAgICAgICAgICAgICAuYXdhaXQKICAgICAgICAgICAgICAgICAu
+          dW53cmFwKCkKICAgICAgICAgKTsKKworICAgICAgICBjYXRhbG9nLmRyb3BfbmFtZXNwYWNlKCZuYW1lc3BhY2VfaWRlbnRf
+          YV9iKS5hd2FpdC51bndyYXAoKTsKKyAgICAgICAgYXNzZXJ0ISghY2F0YWxvZy5uYW1lc3BhY2VfZXhpc3RzKCZuYW1lc3Bh
+          Y2VfaWRlbnRfYSkuYXdhaXQudW53cmFwKCkpOwogICAgIH0KIAogICAgICNbdG9raW86OnRlc3RdCg==
+          GREEN
+          echo "$BASE_SHA  $SQL_SOURCE" | sha256sum -c -
+          echo "$TEST_PATCH_SHA  $RUNNER_TEMP/red.patch" | sha256sum -c -
+          echo "$PATCH_SHA  $RUNNER_TEMP/r3.patch" | sha256sum -c -
+          git apply --check "$RUNNER_TEMP/red.patch"
+          git apply --check "$RUNNER_TEMP/r3.patch"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt
+          rustc -Vv
+          cargo -V
+          rustfmt -V
+
+      - name: Original SQLite suite, 59 of 59
+        run: |
+          set -euo pipefail
+          cargo test --locked -p iceberg-catalog-sql --lib -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/base.log"
+          grep -F 'test result: ok. 59 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' "$RUNNER_TEMP/base.log"
+
+      - name: Regression only, require all four exact failures
+        run: |
+          set -euo pipefail
+          git apply "$RUNNER_TEMP/red.patch"
+          echo "$TEST_SOURCE_SHA  $SQL_SOURCE" | sha256sum -c -
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, subprocess
+          path = os.environ["SQL_SOURCE"]
+          marker = b"#[cfg(test)]\nmod tests"
+          old = subprocess.check_output(["git", "show", "HEAD:" + path])
+          red = Path(path).read_bytes()
+          assert old.count(marker) == red.count(marker) == 1
+          assert old.split(marker)[0] == red.split(marker)[0], "production changed in RED"
+          (Path(os.environ["RUNNER_TEMP"]) / "red-tests.rs").write_bytes(red.split(marker)[1])
+          PY
+          status=0
+          cargo test --locked -p iceberg-catalog-sql --lib -- --test-threads=1 > "$RUNNER_TEMP/red.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/red.log"
+          test "$status" -eq 101
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          log = (Path(os.environ["RUNNER_TEMP"]) / "red.log").read_text()
+          assert "test result: FAILED. 58 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out;" in log
+          failures = {
+              "test_listed_ancestors_exist_without_namespace_properties": "assertion failed: catalog.namespace_exists(parent).await.unwrap()",
+              "test_namespace_ancestors_match_literal_levels": "assertion failed: catalog.namespace_exists(&child.parent().unwrap()).await.unwrap()",
+              "test_table_only_ancestors_are_scoped_to_the_catalog": "assertion failed: catalog.namespace_exists(&a).await.unwrap()",
+              "test_dropping_a_namespace_does_not_drop_namespaces_nested_under_that_one": 'NamespaceNotFound => No such namespace: NamespaceIdent(["a"])',
+          }
+          for name, reason in failures.items():
+              full = "catalog::tests::" + name
+              assert "test " + full + " ... FAILED" in log, name
+              block = log.split("---- " + full + " stdout ----", 1)[1].split("\n---- ", 1)[0]
+              assert reason in block, (name, reason)
+          print("All four expected assertions reproduced, no other failures.")
+          PY
+
+      - name: R3 SQLite, byte-identical tests, focused format check
+        run: |
+          set -euo pipefail
+          git apply -R "$RUNNER_TEMP/red.patch"
+          echo "$BASE_SHA  $SQL_SOURCE" | sha256sum -c -
+          git apply "$RUNNER_TEMP/r3.patch"
+          echo "$SOURCE_SHA  $SQL_SOURCE" | sha256sum -c -
+          test "$(git diff --name-only)" = "$SQL_SOURCE"
+          git diff --check
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          marker = b"#[cfg(test)]\nmod tests"
+          green = Path(os.environ["SQL_SOURCE"]).read_bytes()
+          assert green.count(marker) == 1
+          assert green.split(marker)[1] == (Path(os.environ["RUNNER_TEMP"]) / "red-tests.rs").read_bytes()
+          PY
+          rustfmt --edition 2024 --check "$SQL_SOURCE"
+          cargo test --locked -p iceberg-catalog-sql --lib -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/green.log"
+          grep -F 'test result: ok. 62 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' "$RUNNER_TEMP/green.log"
+
+      - name: Compile fork-only SQLx dialect integration fixture
+        run: |
+          set -euo pipefail
+          probe=crates/catalog/sql/tests/issue3909_dialects.rs
+          test ! -e "$probe"
+          mkdir -p "$(dirname "$probe")"
+          cat > "$probe" <<'RS'
+          use std::{collections::HashMap, sync::Arc};
+          use iceberg::io::LocalFsStorageFactory;
+          use iceberg::{Catalog, CatalogBuilder, ErrorKind, Namespace, NamespaceIdent};
+          use iceberg_catalog_sql::{
+              SQL_CATALOG_PROP_URI, SQL_CATALOG_PROP_WAREHOUSE, SQL_CATALOG_PROP_BIND_STYLE,
+              SqlBindStyle, SqlCatalogBuilder,
+          };
+
+          #[tokio::test]
+          async fn inferred_levels_under_case_insensitive_collation() {
+              sqlx::any::install_default_drivers();
+              let endpoint = std::env::var("TEST_ENDPOINT").unwrap();
+              let charset = std::env::var("TEST_CHARSET").unwrap();
+              let collation = std::env::var("TEST_COLLATION").unwrap();
+              for scheme in ["mysql", "mariadb"] {
+                  let uri = format!("{scheme}://{endpoint}");
+                  let warehouse = tempfile::TempDir::new().unwrap();
+                  let label = format!("probe_{scheme}");
+                  let catalog = SqlCatalogBuilder::default()
+                      .with_storage_factory(Arc::new(LocalFsStorageFactory))
+                      .load(&label, HashMap::from([
+                          (SQL_CATALOG_PROP_URI.to_string(), uri.clone()),
+                          (SQL_CATALOG_PROP_WAREHOUSE.to_string(), warehouse.path().display().to_string()),
+                          (SQL_CATALOG_PROP_BIND_STYLE.to_string(), SqlBindStyle::QMark.to_string()),
+                      ]))
+                      .await
+                      .unwrap();
+                  let pool = sqlx::AnyPool::connect(&uri).await.unwrap();
+                  assert_eq!(pool.connect_options().database_url.scheme(), scheme);
+                  let configured = sqlx::query(
+                      "SELECT 1 FROM information_schema.COLUMNS
+                       WHERE TABLE_SCHEMA = DATABASE()
+                         AND TABLE_NAME = 'iceberg_namespace_properties'
+                         AND COLUMN_NAME = 'namespace'
+                         AND CHARACTER_SET_NAME = ? AND COLLATION_NAME = ?
+                         AND @@character_set_client = 'utf8mb4'"
+                  ).bind(&charset).bind(&collation).fetch_all(&pool).await.unwrap();
+                  assert_eq!(configured.len(), 1, "confirm schema/connection encoding");
+                  let child = NamespaceIdent::from_strs(["éd!_%", "child"]).unwrap();
+                  let parent = child.parent().unwrap();
+                  catalog.create_namespace(&child, HashMap::new()).await.unwrap();
+                  let old_prefix_hit = sqlx::query("SELECT 1 FROM iceberg_namespace_properties WHERE catalog_name = ? AND SUBSTR(namespace, 1, 6) = ? LIMIT 1")
+                      .bind(&label).bind("éD!_%.").fetch_all(&pool).await.unwrap();
+                  assert_eq!(old_prefix_hit.len(), 1, "collation control");
+                  assert_eq!(catalog.list_namespaces(None).await.unwrap(), vec![parent.clone()]);
+                  assert!(catalog.namespace_exists(&parent).await.unwrap());
+                  assert_eq!(catalog.get_namespace(&parent).await.unwrap(), Namespace::new(parent.clone()));
+                  assert_eq!(catalog.list_namespaces(Some(&parent)).await.unwrap(), vec![child.clone()]);
+                  for bad in ["éD!_%", "éd", "éd!__", "éd!%%"] {
+                      assert!(!catalog.namespace_exists(&NamespaceIdent::new(bad.into())).await.unwrap(), "{bad}");
+                  }
+                  assert_eq!(catalog.drop_namespace(&parent).await.unwrap_err().kind(), ErrorKind::NamespaceNotFound);
+                  assert_eq!(catalog.update_namespace(&parent, HashMap::new()).await.unwrap_err().kind(), ErrorKind::NamespaceNotFound);
+                  catalog.create_namespace(&parent, HashMap::new()).await.unwrap();
+                  catalog.drop_namespace(&parent).await.unwrap();
+                  assert_eq!(catalog.get_namespace(&parent).await.unwrap(), Namespace::new(parent.clone()));
+                  catalog.drop_namespace(&child).await.unwrap();
+                  assert!(!catalog.namespace_exists(&parent).await.unwrap());
+                  let euro = NamespaceIdent::new("é".into());
+                  let euro_child = NamespaceIdent::from_strs(["é", "child"]).unwrap();
+                  catalog.create_namespace(&euro_child, HashMap::new()).await.unwrap();
+                  assert!(catalog.namespace_exists(&euro).await.unwrap());
+                  assert!(!catalog.namespace_exists(&NamespaceIdent::new("É".into())).await.unwrap());
+                  assert_eq!(catalog.list_namespaces(Some(&euro)).await.unwrap(), vec![euro_child]);
+                  sqlx::query("INSERT INTO iceberg_tables (catalog_name, table_namespace, table_name, iceberg_type) VALUES (?, 'dept.eu', 't', 'TABLE'), (?, 'away.eu', 't', 'TABLE'), (?, 'ø.child', 't', 'TABLE')")
+                      .bind(&label).bind(format!("other_{scheme}")).bind(&label).execute(&pool).await.unwrap();
+                  let table_hit = sqlx::query("SELECT 1 FROM iceberg_tables WHERE catalog_name = ? AND SUBSTR(table_namespace, 1, 5) = ? LIMIT 1")
+                      .bind(&label).bind("DEPT.").fetch_all(&pool).await.unwrap();
+                  assert_eq!(table_hit.len(), 1, "table collation control");
+                  let dept = NamespaceIdent::new("dept".into());
+                  assert!(catalog.namespace_exists(&dept).await.unwrap());
+                  assert!(catalog.list_tables(&dept).await.unwrap().is_empty());
+                  assert_eq!(catalog.list_namespaces(Some(&dept)).await.unwrap(), vec![NamespaceIdent::from_strs(["dept","eu"]).unwrap()]);
+                  assert!(catalog.namespace_exists(&NamespaceIdent::new("ø".into())).await.unwrap());
+                  for bad in ["dep", "DEPT", "away", "Ø"] {
+                      assert!(!catalog.namespace_exists(&NamespaceIdent::new(bad.into())).await.unwrap(), "{bad}");
+                  }
+                  println!("PASS {scheme} {charset} {collation}: namespace and table roots, Unicode, case, delimiters, %/_/!, writes");
+                  pool.close().await;
+              }
+          }
+
+          RS
+          echo "$FIXTURE_SHA  $probe" | sha256sum -c -
+          cargo test --locked -p iceberg-catalog-sql --features sqlx/mysql --test issue3909_dialects --no-run
+
+      - name: MySQL 8.4.13.1 and MariaDB 11.8.10, fresh utf8mb4 and latin1 schemas via SQLx
+        run: |
+          set -euo pipefail
+          for image in mysql:8.4.13.1 mariadb:11.8.10; do
+            docker pull "$image"
+            client=mysql
+            if [[ "$image" == mariadb:* ]]; then client=mariadb; fi
+            for charset in utf8mb4 latin1; do
+              (
+                set -euo pipefail
+                export TEST_CHARSET="$charset"
+                export TEST_COLLATION=utf8mb4_general_ci
+                if [[ "$charset" == latin1 ]]; then export TEST_COLLATION=latin1_swedish_ci; fi
+                export MYSQL_DATABASE=iceberg_probe MYSQL_USER=probe3909
+                MYSQL_PASSWORD=$(openssl rand -hex 24)
+                MYSQL_ROOT_PASSWORD=$(openssl rand -hex 24)
+                export MYSQL_PASSWORD MYSQL_ROOT_PASSWORD
+                echo "::add-mask::$MYSQL_PASSWORD"
+                echo "::add-mask::$MYSQL_ROOT_PASSWORD"
+                echo "Testing $image, $TEST_CHARSET/$TEST_COLLATION"
+                cid=$(docker run -d --rm --publish 127.0.0.1::3306 \
+                  -e MYSQL_DATABASE -e MYSQL_USER -e MYSQL_PASSWORD -e MYSQL_ROOT_PASSWORD \
+                  "$image" --character-set-server="$TEST_CHARSET" --collation-server="$TEST_COLLATION")
+                trap 'docker stop --time 20 "$cid" >/dev/null' EXIT
+                ready=false
+                for i in {1..60}; do
+                  if docker exec "$cid" sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" "$1" --protocol=TCP -h127.0.0.1 -u"$MYSQL_USER" "$MYSQL_DATABASE" -Nse "SELECT VERSION(), @@character_set_database, @@collation_database"' sh "$client" 2>/dev/null; then
+                    ready=true
+                    break
+                  fi
+                  sleep 2
+                done
+                test "$ready" = true
+                port=$(docker port "$cid" 3306/tcp | awk -F: '/^127\.0\.0\.1:/ {print $NF}')
+                [[ "$port" =~ ^[0-9]+$ ]]
+                export TEST_ENDPOINT="$MYSQL_USER:$MYSQL_PASSWORD@127.0.0.1:$port/$MYSQL_DATABASE"
+                unset MYSQL_ROOT_PASSWORD MYSQL_PASSWORD
+                log="$RUNNER_TEMP/dialect-$image-$charset.log"
+                cargo test --locked -p iceberg-catalog-sql --features sqlx/mysql --test issue3909_dialects -- --nocapture --test-threads=1 2>&1 | tee "$log"
+                grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' "$log"
+                grep -F "PASS mysql $TEST_CHARSET $TEST_COLLATION:" "$log"
+                grep -F "PASS mariadb $TEST_CHARSET $TEST_COLLATION:" "$log"
+              )
+            done
+          done
+          echo "$SOURCE_SHA  $SQL_SOURCE" | sha256sum -c -
+          git diff --exit-code -- Cargo.lock
+          test "$(git diff --name-only)" = "$SQL_SOURCE"
+          echo "R3 checks passed: $PATCH_SHA"
+
